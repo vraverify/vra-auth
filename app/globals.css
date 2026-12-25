@@ -1,14 +1,78 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-archivo), system-ui, sans-serif;
+  --color-ink: #f2f3f5;
+  --color-silver: #a9adb4;
+  --color-line: #2a2d33;
+  --color-signal: #5b96ff;
+  --color-pass: #3ddc84;
+  --color-fail: #ff6b5e;
+  --color-hold: #f5c04a;
+}
+
 html {
-  background: black;
+  background: #000;
+  color-scheme: dark;
 }
 
 body {
-  background:
-    radial-gradient(circle at top, rgba(255,255,255,0.08), transparent 40%),
-    black;
-
-  color: white;
+  background: #000;
+  color: var(--color-ink);
   min-height: 100vh;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 3px;
+}
+
+/* Wide cut of Archivo, to sit with the VRA wordmark. */
+.wide {
+  font-stretch: 125%;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+@layer components {
+  .field {
+    width: 100%;
+    background: #000;
+    border: 1px solid #4a4e56;
+    border-radius: 6px;
+    padding: 0.8rem 1rem;
+    color: var(--color-ink);
+  }
+  .field::placeholder {
+    color: #7d828b;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid #4a4e56;
+    padding: 0.7rem 1.1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover {
+    border-color: var(--color-ink);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .btn-main {
+    background: var(--color-ink);
+    border-color: var(--color-ink);
+    color: #000;
+  }
+  .btn-main:hover {
+    background: #fff;
+  }
+  .btn-danger {
+    color: var(--color-fail);
+  }
 }

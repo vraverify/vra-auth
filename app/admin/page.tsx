@@ -1,413 +1,183 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
-import QRCode from "qrcode";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { Certificate } from "@/lib/certificates";
+import { deleteCertificate, listCertificates, setCancelled } from "./actions";
+import CertificateForm from "./CertificateForm";
+import History from "./History";
+import NfcCards from "./NfcCards";
+import { saveQR } from "./qr";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+const LABEL: Record<string, string> = { AUTHENTIC: "PASS", FAKE: "NOT PASS" };
+const COLOR: Record<string, string> = { AUTHENTIC: "text-pass", FAKE: "text-fail" };
 
 export default function AdminPage() {
+  const [search, setSearch] = useState("");
+  const [certs, setCerts] = useState<Certificate[] | null>(null);
+  const [message, setMessage] = useState("");
+  const [form, setForm] = useState<{ cert: Certificate | null } | null>(null);
+  const [cardsFor, setCardsFor] = useState("");
+  const [historyFor, setHistoryFor] = useState("");
 
-  const [loading, setLoading] = useState(false);
-
-  const [files, setFiles] = useState<File[]>([]);
-
-  const [deleteId, setDeleteId] = useState("");
-
-  const [searchId, setSearchId] = useState("");
-  const [lastCreatedId, setLastCreatedId] = useState("");
-
-  const [form, setForm] = useState({
-    certificate_id: "",
-    model_name: "",
-    brand: "",
-    size: "",
-    condition: "",
-    verified_at: new Date().toISOString().split("T")[0],
-    inspector: "",
-    status: "",
-    notes: "",
-  });
-
-  useEffect(() => {
-    generateCertificateId();
+  const load = useCallback(async (term: string) => {
+    try {
+      const result = await listCertificates(term);
+      if (result.ok) setCerts(result.data);
+      else setMessage(result.error);
+    } catch {
+      setMessage("เชื่อมต่อไม่ได้ โหลดหน้าใหม่อีกครั้ง");
+    }
   }, []);
 
-  async function generateCertificateId() {
+  useEffect(() => {
+    const timer = setTimeout(() => load(search), 250);
+    return () => clearTimeout(timer);
+  }, [search, load]);
 
-    const year = new Date().getFullYear();
-
-    const { count } = await supabase
-      .from("certificates")
-      .select("*", {
-        count: "exact",
-        head: true,
-      });
-
-    const nextNumber = String((count || 0) + 1).padStart(6, "0");
-
-    const generatedId =
-      `VRA-SNK-${year}-${nextNumber}`;
-
-    setForm((prev) => ({
-      ...prev,
-      certificate_id: generatedId,
-    }));
+  async function cancel(id: string, reason: string) {
+    try {
+      const result = await setCancelled(id, reason);
+      setMessage(!result.ok ? result.error : reason ? `ยกเลิก ${id} แล้ว` : `เปิดใช้ ${id} อีกครั้งแล้ว`);
+    } catch {
+      setMessage("เชื่อมต่อไม่ได้ ดูรายการก่อนลองอีกครั้ง");
+    }
+    setHistoryFor("");
+    await load(search);
   }
 
-  async function uploadImages() {
-
-    const uploadedUrls: string[] = [];
-
-    for (const file of files) {
-
-      const filePath =
-        `${form.certificate_id}/${Date.now()}-${file.name}`;
-
-      const { error } = await supabase.storage
-        .from("certificate-images")
-        .upload(filePath, file);
-
-      if (error) {
-        alert(error.message);
-        continue;
-      }
-
-      const { data } = supabase.storage
-        .from("certificate-images")
-        .getPublicUrl(filePath);
-
-      uploadedUrls.push(data.publicUrl);
+  async function remove(id: string) {
+    if (!confirm(`ลบ ${id} และรูปทั้งหมด? กู้คืนไม่ได้ และการ์ดที่ผูกไว้จะใช้ไม่ได้`)) return;
+    try {
+      const result = await deleteCertificate(id);
+      setMessage(result.ok ? `ลบ ${id} แล้ว` : result.error);
+    } catch {
+      setMessage("เชื่อมต่อไม่ได้ ดูรายการก่อนลองอีกครั้ง");
     }
-
-    return uploadedUrls;
+    await load(search);
   }
 
-  async function createCertificate() {
-if (!form.status) {
-  alert("Please select status");
-  return;
-}
-
-if (files.length === 0) {
-  alert("Upload at least 1 image");
-  return;
-}
-    setLoading(true);
-
-    const uploadedImages = await uploadImages();
-    const createdId = form.certificate_id;
-
-    const { error } = await supabase
-      .from("certificates")
-      .insert([
-        {
-          ...form,
-          images: uploadedImages,
-          image_url: uploadedImages[0] || "",
-        },
-      ]);
-
-    setLoading(false);
-
-    if (error) {
-      alert(error.message);
-      return;
-    }
-
- alert("Certificate Created");
-
-setLastCreatedId(createdId);
-
-generateCertificateId();
- }
-
-  async function deleteCertificate() {
-
-    if (!deleteId) {
-      alert("Enter Certificate ID");
-      return;
-    }
-
-    const confirmDelete = confirm(
-      `Delete certificate ${deleteId}?`
-    );
-
-    if (!confirmDelete) return;
-
-    setLoading(true);
-
-    const { data: storageFiles } = await supabase.storage
-      .from("certificate-images")
-      .list(deleteId);
-
-    if (storageFiles && storageFiles.length > 0) {
-
-      const filePaths = storageFiles.map(
-        (file) => `${deleteId}/${file.name}`
-      );
-
-      await supabase.storage
-        .from("certificate-images")
-        .remove(filePaths);
-    }
-
-    const { error } = await supabase
-      .from("certificates")
-      .delete()
-      .eq("certificate_id", deleteId);
-
-    setLoading(false);
-
-    if (error) {
-      alert(error.message);
-      return;
-    }
-
-    alert("Certificate Deleted");
-  }
-
-  function openCertificate() {
-
-    if (!searchId) {
-      alert("Enter Certificate ID");
-      return;
-    }
-
-    window.open(
-      `/cert/${searchId}`,
-      "_blank"
-    );
-  }
-async function downloadQR() {
-
-  if (!lastCreatedId) {
-    alert("Create certificate first");
-    return;
-  }
-
-  const url =
-    `https://vraverify.com/cert/${lastCreatedId}`;
-
-  const qrImage = await QRCode.toDataURL(url);
-
-  const link = document.createElement("a");
-
-  link.href = qrImage;
-  link.download = `${lastCreatedId}.png`;
-
-  link.click();
-}
   return (
-    <main className="min-h-screen bg-black text-white px-6 py-20">
-
-      <div className="max-w-3xl mx-auto">
-
-        <h1 className="text-5xl font-bold mb-14">
-          VRA ADMIN
-        </h1>
-<p className="text-red-500">
-  LAST ID: {lastCreatedId}
-</p>
-        {/* SEARCH */}
-        <div className="mb-16 border border-zinc-800 rounded-3xl p-6 bg-zinc-950">
-
-          <h2 className="text-2xl font-bold mb-6">
-            Search Certificate
-          </h2>
-
-          <div className="space-y-4">
-
-            <input
-              placeholder="Certificate ID"
-              value={searchId}
-              onChange={(e) =>
-                setSearchId(e.target.value)
-              }
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            />
-
-            <button
-              onClick={openCertificate}
-              className="w-full bg-blue-600 text-white rounded-2xl py-5 text-xl font-semibold"
-            >
-              Open Certificate
-            </button>
-
+    <main className="mx-auto max-w-4xl px-5 md:px-8 pt-8 pb-24">
+      {form ? (
+        <CertificateForm
+          cert={form.cert}
+          onCancel={() => setForm(null)}
+          onSaved={(id) => {
+            setMessage(`บันทึก ${id} แล้ว`);
+            setForm(null);
+            setCardsFor(id);
+            load(search);
+          }}
+        />
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="wide text-3xl whitespace-nowrap">ใบเซอร์</h1>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button className="btn" onClick={() => setForm({ cert: null })}>
+                อัปโหลดรูปเอง
+              </button>
+              <Link className="btn btn-main" href="/admin/capture">
+                ถ่ายสินค้าใหม่
+              </Link>
+            </div>
           </div>
 
-        </div>
-
-        {/* CREATE */}
-        <div className="space-y-6">
-
           <input
-            value={form.certificate_id}
-            readOnly
-            className="w-full bg-zinc-800 border border-zinc-700 rounded-2xl px-6 py-5 text-zinc-300"
+            className="field mt-8"
+            aria-label="ค้นหาใบเซอร์"
+            placeholder="ค้นหาจากเลขใบ รุ่น หรือแบรนด์"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
-
-          <input
-            placeholder="Model Name"
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                model_name: e.target.value,
-              })
-            }
-          />
-
-          <input
-            placeholder="Brand"
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                brand: e.target.value,
-              })
-            }
-          />
-
-          <input
-            placeholder="Size"
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                size: e.target.value,
-              })
-            }
-          />
-
-          <input
-            placeholder="Condition"
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                condition: e.target.value,
-              })
-            }
-          />
-
-          <select
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                status: e.target.value,
-              })
-            }
-          >
-
-            <option value="">
-              Select Status
-            </option>
-
-            <option value="AUTHENTIC">
-              PASS
-            </option>
-
-            <option value="FAKE">
-              NOT PASS
-            </option>
-
-            <option value="UNVERIFIED">
-              UNVERIFIED
-            </option>
-
-          </select>
-
-          <textarea
-            placeholder="Authentication Notes"
-            rows={6}
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                notes: e.target.value,
-              })
-            }
-          />
-
-          <input
-            placeholder="Inspector"
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setForm({
-                ...form,
-                inspector: e.target.value,
-              })
-            }
-          />
-
-          <input
-            type="file"
-            multiple
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-6 py-5"
-            onChange={(e) =>
-              setFiles(Array.from(e.target.files || []))
-            }
-          />
-
-          <p className="text-zinc-500 text-sm">
-            {files.length} files selected
+          <p role="status" className="text-silver min-h-6 mt-3">
+            {message}
           </p>
 
-          <button
-            onClick={createCertificate}
-            disabled={loading}
-            className="w-full bg-white text-black rounded-2xl py-5 text-xl font-semibold"
-          >
-            {loading ? "Creating..." : "Create Certificate"}
-          </button>
-
-        </div>
-{lastCreatedId && (
-  <button
-    onClick={downloadQR}
-    className="w-full bg-green-600 text-white rounded-2xl py-5 text-xl font-semibold"
-  >
-    Download QR
-  </button>
-)}
-
-        {/* DELETE */}
-        <div className="mt-20 border-t border-zinc-800 pt-12">
-
-          <h2 className="text-2xl font-bold mb-6 text-red-500">
-            Delete Certificate
-          </h2>
-
-          <div className="space-y-4">
-
-            <input
-              placeholder="Certificate ID"
-              value={deleteId}
-              onChange={(e) =>
-                setDeleteId(e.target.value)
-              }
-              className="w-full bg-zinc-900 border border-red-900 rounded-2xl px-6 py-5"
-            />
-
-            <button
-              onClick={deleteCertificate}
-              disabled={loading}
-              className="w-full bg-red-600 text-white rounded-2xl py-5 text-xl font-semibold"
-            >
-              Delete Certificate
-            </button>
-
-          </div>
-
-        </div>
-
-      </div>
-
+          {certs === null ? (
+            !message && <p className="text-silver mt-4">กำลังโหลด</p>
+          ) : certs.length === 0 ? (
+            <p className="text-silver mt-4">
+              {search ? "ไม่พบใบเซอร์ที่ตรงกับคำค้น" : "ยังไม่มีใบเซอร์ เริ่มจากถ่ายสินค้าใหม่"}
+            </p>
+          ) : (
+            <ul className="mt-4 border-t border-line">
+              {certs.map((cert) => {
+                const id = cert.certificate_id;
+                return (
+                  <li key={id} className="border-b border-line py-5">
+                    <div className="flex justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{cert.model_name || "Unnamed item"}</p>
+                        <p className="text-silver mt-1">{id}</p>
+                        {cert.cancel_reason && (
+                          <p className="text-silver mt-1">เหตุผล: {cert.cancel_reason}</p>
+                        )}
+                      </div>
+                      <p className={`font-semibold whitespace-nowrap ${
+                          cert.cancelled_at ? "text-silver" : COLOR[cert.status ?? ""] ?? "text-hold"
+                        }`}>
+                        {cert.cancelled_at ? "ยกเลิกแล้ว" : LABEL[cert.status ?? ""] ?? "UNVERIFIED"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 mt-4">
+                      <a className="btn" href={`/cert/${id}`} target="_blank">
+                        เปิดดู
+                      </a>
+                      <button className="btn" onClick={() => setForm({ cert })}>
+                        แก้ไข
+                      </button>
+                      <button
+                        className="btn"
+                        aria-expanded={cardsFor === id}
+                        onClick={() => setCardsFor(cardsFor === id ? "" : id)}
+                      >
+                        การ์ด NFC
+                      </button>
+                      <button className="btn" onClick={() => saveQR(id)}>
+                        QR
+                      </button>
+                      <button
+                        className="btn"
+                        aria-expanded={historyFor === id}
+                        onClick={() => setHistoryFor(historyFor === id ? "" : id)}
+                      >
+                        ประวัติ
+                      </button>
+                      {cert.cancelled_at ? (
+                        <>
+                          <button className="btn" onClick={() => cancel(id, "")}>
+                            เปิดใช้อีกครั้ง
+                          </button>
+                          <button className="btn btn-danger" onClick={() => remove(id)}>
+                            ลบถาวร
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="btn btn-danger"
+                          onClick={() => {
+                            const reason = prompt(`เหตุผลที่ยกเลิก ${id} (อย่าใส่ชื่อหรือข้อมูลลูกค้า)`);
+                            if (reason?.trim()) cancel(id, reason);
+                          }}
+                        >
+                          ยกเลิกใบ
+                        </button>
+                      )}
+                    </div>
+                    {cardsFor === id && <NfcCards certificateId={id} />}
+                    {historyFor === id && <History certificateId={id} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {certs?.length === 50 && (
+            <p className="text-silver mt-4">แสดง 50 ใบล่าสุด ค้นหาเพื่อดูใบเก่ากว่า</p>
+          )}
+        </>
+      )}
     </main>
   );
 }
