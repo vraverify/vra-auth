@@ -176,6 +176,9 @@ export default function AdminPage() {
           {certs?.length === 50 && (
             <p className="text-silver mt-4">แสดง 50 ใบล่าสุด ค้นหาเพื่อดูใบเก่ากว่า</p>
           )}
+          <form method="post" action="/logout" className="mt-16">
+            <button className="btn">ออกจากระบบ</button>
+          </form>
         </>
       )}
     </main>
