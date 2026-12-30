@@ -1,5 +1,6 @@
 const FRAMES = 36;
-const SPIN_SIDE = 900;
+// Large enough that the item is still sharp once the background is cut away.
+const SPIN_SIDE = 1600;
 const PHOTO_SIDE = 3024;
 
 function toJpeg(

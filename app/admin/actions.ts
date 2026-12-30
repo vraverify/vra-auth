@@ -163,6 +163,44 @@ export async function prepareMedia(certificateId: string, photoCount: number, sp
   });
 }
 
+// Replaced files must really go: an old photo may hold details the new one had removed.
+async function removeFiles(db: Db, urls: (string | null)[]) {
+  const old = new Set(
+    urls.flatMap((url) => {
+      const path = url?.split(`/${BUCKET}/`)[1];
+      return path ? [decodeURIComponent(path)] : [];
+    })
+  );
+  if (!old.size) return;
+  const { error } = await db.storage.from(BUCKET).remove([...old]);
+  if (error) throw new Error(`บันทึกรูปใหม่แล้ว แต่ลบไฟล์เก่าไม่สำเร็จ: ${error.message}`);
+}
+
+// Swaps the 360 frames only, for example after the background was removed.
+export async function updateSpin(certificateId: string, spin: string[]) {
+  return run(async (db) => {
+    if (!CERTIFICATE_ID.test(certificateId)) throw new Error("Invalid certificate ID");
+    if (spin.length < 8 || !spin.every((p) => p.startsWith(`${certificateId}/spin-`))) {
+      throw new Error("Invalid photo path");
+    }
+    const { data: before, error: readError } = await db
+      .from("certificates")
+      .select("spin_images")
+      .eq("certificate_id", certificateId)
+      .maybeSingle();
+    check(readError);
+    if (!before) throw new Error("ไม่พบใบเซอร์นี้");
+
+    const { error } = await db
+      .from("certificates")
+      .update({ spin_images: publicUrls(db, spin) })
+      .eq("certificate_id", certificateId);
+    check(error);
+    await removeFiles(db, before.spin_images ?? []);
+    return certificateId;
+  });
+}
+
 // New photos or frames replace the old ones; an empty list keeps what is there.
 export async function updateCertificate(
   certificateId: string,
@@ -192,23 +230,10 @@ export async function updateCertificate(
       .eq("certificate_id", certificateId);
     check(error);
 
-    // Replaced files must really go: an old photo may hold details the new one had removed.
-    const replaced: (string | null)[] = [
+    await removeFiles(db, [
       ...(images.length ? [...(before.images ?? []), before.image_url] : []),
       ...(spin.length ? before.spin_images ?? [] : []),
-    ];
-    const old = new Set(
-      replaced.flatMap((url) => {
-        const path = url?.split(`/${BUCKET}/`)[1];
-        return path ? [decodeURIComponent(path)] : [];
-      })
-    );
-    if (old.size) {
-      const { error: removeError } = await db.storage.from(BUCKET).remove([...old]);
-      if (removeError) {
-        throw new Error(`บันทึกรูปใหม่แล้ว แต่ลบไฟล์เก่าไม่สำเร็จ: ${removeError.message}`);
-      }
-    }
+    ]);
     return certificateId;
   });
 }

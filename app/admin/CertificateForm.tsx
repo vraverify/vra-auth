@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import type { Certificate } from "@/lib/certificates";
 import { CHECKPOINTS, RESULTS, joinNotes, notesForEdit } from "@/lib/inspection";
-import { supabase } from "@/lib/supabase";
 import {
   createCertificate,
   listCertificates,
@@ -12,6 +11,7 @@ import {
   updateCertificate,
 } from "./actions";
 import { cleanPhoto, spinFrames } from "./spin-frames";
+import { unwrap, upload } from "./upload";
 
 const FIELDS = [
   ["model_name", "ชื่อรุ่น", "text"],
@@ -22,33 +22,6 @@ const FIELDS = [
   ["verified_at", "วันที่ตรวจ", "date"],
   ["inspector", "ผู้ตรวจ", "text"],
 ] as const;
-
-type Upload = { path: string; token: string };
-type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };
-
-function unwrap<T>(result: Outcome<T>) {
-  if (!result.ok) throw new Error(result.error);
-  return result.data;
-}
-
-async function upload(targets: Upload[], files: Blob[], label: string, say: (t: string) => void) {
-  let next = 0;
-  let done = 0;
-  async function worker() {
-    while (next < targets.length) {
-      const i = next++;
-      const { error } = await supabase.storage
-        .from("certificate-images")
-        .uploadToSignedUrl(targets[i].path, targets[i].token, files[i], {
-          contentType: files[i].type || "image/jpeg",
-        });
-      if (error) throw new Error(`${label} ${i + 1}: ${error.message}`);
-      say(`กำลังส่ง${label} ${++done}/${targets.length}`);
-    }
-  }
-  await Promise.all(Array.from({ length: 4 }, worker));
-  return targets.map((t) => t.path);
-}
 
 export default function CertificateForm({
   cert,

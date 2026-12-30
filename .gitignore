@@ -42,3 +42,6 @@ next-env.d.ts
 
 # VRA content export (photos for clips)
 content-export/
+
+# copied from node_modules before dev and build
+/public/cutout/lib/

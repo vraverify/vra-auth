@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Certificate } from "@/lib/certificates";
 import { deleteCertificate, listCertificates, setCancelled } from "./actions";
 import CertificateForm from "./CertificateForm";
+import CutOut from "./cutout/CutOut";
 import History from "./History";
 import NfcCards from "./NfcCards";
 import { saveQR } from "./qr";
@@ -19,6 +20,7 @@ export default function AdminPage() {
   const [form, setForm] = useState<{ cert: Certificate | null } | null>(null);
   const [cardsFor, setCardsFor] = useState("");
   const [historyFor, setHistoryFor] = useState("");
+  const [cutFor, setCutFor] = useState("");
 
   const load = useCallback(async (term: string) => {
     try {
@@ -145,6 +147,15 @@ export default function AdminPage() {
                       >
                         ประวัติ
                       </button>
+                      {(cert.spin_images?.length ?? 0) >= 8 && (
+                        <button
+                          className="btn"
+                          aria-expanded={cutFor === id}
+                          onClick={() => setCutFor(cutFor === id ? "" : id)}
+                        >
+                          ลบพื้นหลัง 360°
+                        </button>
+                      )}
                       {cert.cancelled_at ? (
                         <>
                           <button className="btn" onClick={() => cancel(id, "")}>
@@ -167,6 +178,16 @@ export default function AdminPage() {
                       )}
                     </div>
                     {cardsFor === id && <NfcCards certificateId={id} />}
+                    {cutFor === id && (
+                      <CutOut
+                        cert={cert}
+                        onSaved={() => {
+                          setMessage(`เปลี่ยนภาพ 360° ของ ${id} แล้ว`);
+                          setCutFor("");
+                          load(search);
+                        }}
+                      />
+                    )}
                     {historyFor === id && <History certificateId={id} />}
                   </li>
                 );
