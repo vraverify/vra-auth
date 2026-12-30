@@ -3,6 +3,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { CERTIFICATE_FIELDS, type Certificate } from "@/lib/certificates";
 import { requireAdmin } from "@/lib/require-admin";
+import { cutName, rawName, spinInfo } from "@/lib/spin";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 const BUCKET = "certificate-images";
@@ -88,7 +89,7 @@ function spinPaths(certificateId: string, count: number) {
   const batch = randomUUID();
   return Array.from(
     { length: count },
-    (_, i) => `${certificateId}/spin-${batch}-${String(i).padStart(2, "0")}.jpg`
+    (_, i) => `${certificateId}/${rawName(batch, i)}`
   );
 }
 
@@ -167,7 +168,7 @@ export async function prepareMedia(certificateId: string, photoCount: number, sp
 async function removeFiles(db: Db, urls: (string | null)[]) {
   const old = new Set(
     urls.flatMap((url) => {
-      const path = url?.split(`/${BUCKET}/`)[1];
+      const path = url?.split("#")[0].split(`/${BUCKET}/`)[1];
       return path ? [decodeURIComponent(path)] : [];
     })
   );
@@ -176,27 +177,105 @@ async function removeFiles(db: Db, urls: (string | null)[]) {
   if (error) throw new Error(`บันทึกรูปใหม่แล้ว แต่ลบไฟล์เก่าไม่สำเร็จ: ${error.message}`);
 }
 
-// Swaps the 360 frames only, for example after the background was removed.
-export async function updateSpin(certificateId: string, spin: string[]) {
+async function readSpin(db: Db, certificateId: string) {
+  if (!CERTIFICATE_ID.test(certificateId)) throw new Error("Invalid certificate ID");
+  const { data, error } = await db
+    .from("certificates")
+    .select("spin_images")
+    .eq("certificate_id", certificateId)
+    .maybeSingle();
+  check(error);
+  if (!data) throw new Error("ไม่พบใบเซอร์นี้");
+  const frames = (data.spin_images ?? []) as string[];
+  return { frames, ...spinInfo(frames) };
+}
+
+async function writeSpin(db: Db, certificateId: string, frames: string[]) {
+  const { error } = await db
+    .from("certificates")
+    .update({ spin_images: frames })
+    .eq("certificate_id", certificateId);
+  check(error);
+}
+
+// Once the background is removed, the frames from the video stay in storage under their
+// own name. This finds them again.
+function originalFrames(db: Db, certificateId: string, batch: string, count: number) {
+  return publicUrls(
+    db,
+    Array.from({ length: count }, (_, i) => `${certificateId}/${rawName(batch, i)}`)
+  );
+}
+
+export type PendingSpin = { certificateId: string; name: string; batch: string; frames: string[] };
+
+// Certificates whose 360 view still shows the background, oldest first.
+export async function listPendingSpins() {
   return run(async (db) => {
-    if (!CERTIFICATE_ID.test(certificateId)) throw new Error("Invalid certificate ID");
-    if (spin.length < 8 || !spin.every((p) => p.startsWith(`${certificateId}/spin-`))) {
+    const { data, error } = await db
+      .from("certificates")
+      .select("certificate_id, model_name, spin_images")
+      .is("cancelled_at", null)
+      .order("certificate_id", { ascending: false })
+      .limit(500);
+    check(error);
+    return (data ?? [])
+      .flatMap((row): PendingSpin[] => {
+        const { state, batch } = spinInfo(row.spin_images);
+        if (state !== "raw") return [];
+        return [{ certificateId: row.certificate_id, name: row.model_name ?? "", batch, frames: row.spin_images }];
+      })
+      .reverse();
+  });
+}
+
+export async function prepareCut(certificateId: string, batch: string, count: number) {
+  return run(async (db) => {
+    const now = await readSpin(db, certificateId);
+    if (now.batch !== batch || now.state === "cut" || now.frames.length !== count) {
+      throw new Error("มุมมอง 360° ของใบนี้เปลี่ยนไปแล้ว โหลดหน้าใหม่");
+    }
+    const attempt = randomBytes(4).toString("hex");
+    return uploadLinks(
+      db,
+      Array.from({ length: count }, (_, i) => `${certificateId}/${cutName(batch, attempt, i)}`)
+    );
+  });
+}
+
+export async function saveCut(certificateId: string, batch: string, paths: string[]) {
+  return run(async (db) => {
+    const now = await readSpin(db, certificateId);
+    if (now.batch !== batch || now.state === "cut" || now.frames.length !== paths.length) {
+      throw new Error("มุมมอง 360° ของใบนี้เปลี่ยนไปแล้ว โหลดหน้าใหม่");
+    }
+    const urls = publicUrls(db, paths);
+    const made = spinInfo(urls);
+    if (made.state !== "cut" || made.batch !== batch || !paths.every((p) => p.startsWith(`${certificateId}/spin-cut-${batch}-`))) {
       throw new Error("Invalid photo path");
     }
-    const { data: before, error: readError } = await db
-      .from("certificates")
-      .select("spin_images")
-      .eq("certificate_id", certificateId)
-      .maybeSingle();
-    check(readError);
-    if (!before) throw new Error("ไม่พบใบเซอร์นี้");
+    await writeSpin(db, certificateId, urls);
+    return certificateId;
+  });
+}
 
-    const { error } = await db
-      .from("certificates")
-      .update({ spin_images: publicUrls(db, spin) })
-      .eq("certificate_id", certificateId);
+// Puts the frames from the video back, and marks them so they are left alone.
+export async function restoreSpin(certificateId: string) {
+  return run(async (db) => {
+    const now = await readSpin(db, certificateId);
+    if (now.state !== "cut") throw new Error("ใบนี้ใช้ภาพเดิมอยู่แล้ว");
+
+    const { data: files, error } = await db.storage
+      .from(BUCKET)
+      .list(certificateId, { limit: 1000, search: `spin-${now.batch}` });
     check(error);
-    await removeFiles(db, before.spin_images ?? []);
+    const names = new Set((files ?? []).map((f) => f.name));
+    if (!now.frames.every((_, i) => names.has(rawName(now.batch, i)))) {
+      throw new Error("ไม่พบเฟรมเดิมครบทุกภาพ จึงยังไม่เปลี่ยนอะไร");
+    }
+    const originals = originalFrames(db, certificateId, now.batch, now.frames.length);
+    await writeSpin(db, certificateId, originals.map((url) => `${url}#keep`));
+    await removeFiles(db, now.frames);
     return certificateId;
   });
 }
@@ -230,9 +309,13 @@ export async function updateCertificate(
       .eq("certificate_id", certificateId);
     check(error);
 
+    const old = spinInfo(before.spin_images);
     await removeFiles(db, [
       ...(images.length ? [...(before.images ?? []), before.image_url] : []),
       ...(spin.length ? before.spin_images ?? [] : []),
+      ...(spin.length && old.state === "cut"
+        ? originalFrames(db, certificateId, old.batch, before.spin_images.length)
+        : []),
     ]);
     return certificateId;
   });

@@ -51,14 +51,14 @@ for (const cert of certs) {
 
   const urls = (cert.images && cert.images.length ? cert.images : [cert.image_url]).filter(Boolean);
   for (const [i, url] of urls.entries()) {
-    const name = String(i + 1).padStart(2, '0') + '-' + decodeURIComponent(url.split('/').pop()).replace(/^\d+-/, '');
+    const name = String(i + 1).padStart(2, '0') + '-' + decodeURIComponent(url.split('#')[0].split('/').pop()).replace(/^\d+-/, '');
     await download(url, path.join(dir, name), `${cert.certificate_id}: photo ${i + 1}`);
   }
 
   const frames = cert.spin_images ?? [];
   if (frames.length) fs.mkdirSync(path.join(dir, '360'), { recursive: true });
   for (const [i, url] of frames.entries()) {
-    await download(url, path.join(dir, '360', url.split('/').pop()), `${cert.certificate_id}: 360 frame ${i + 1}`);
+    await download(url, path.join(dir, '360', url.split('#')[0].split('/').pop()), `${cert.certificate_id}: 360 frame ${i + 1}`);
   }
   console.log(`${cert.certificate_id}  ${cert.model_name ?? ''}  (${urls.length} photos, ${frames.length} frames)`);
 }

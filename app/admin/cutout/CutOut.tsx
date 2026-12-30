@@ -3,12 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import SpinViewer from "@/components/SpinViewer";
 import type { Certificate } from "@/lib/certificates";
-import { prepareMedia, updateSpin } from "../actions";
-import { unwrap, upload } from "../upload";
-import { cutOut } from "./cut-out";
-
-// Phones do not have the memory for this step.
-const isPhone = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+import { spinInfo } from "@/lib/spin";
+import { cutOut, isPhone, loadFrames, store } from "./cut-out";
 
 export default function CutOut({ cert, onSaved }: { cert: Certificate; onSaved: () => void }) {
   const [phone] = useState(isPhone);
@@ -26,14 +22,8 @@ export default function CutOut({ cert, onSaved }: { cert: Certificate; onSaved: 
     abort.current = new AbortController();
     try {
       setProgress("กำลังโหลดเฟรม");
-      const frames = await Promise.all(
-        (cert.spin_images ?? []).map(async (url) => {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error("โหลดเฟรม 360° ไม่สำเร็จ ลองอีกครั้ง");
-          return response.blob();
-        })
-      );
-      const blobs = await cutOut(frames, setProgress, abort.current.signal);
+      const frames = await loadFrames(cert.spin_images ?? []);
+      const { frames: blobs } = await cutOut(frames, setProgress, abort.current.signal);
       setResult({ blobs, urls: blobs.map((b) => URL.createObjectURL(b)) });
     } catch (e) {
       setError((e as Error).message);
@@ -47,10 +37,8 @@ export default function CutOut({ cert, onSaved }: { cert: Certificate; onSaved: 
     setError("");
     setProgress("กำลังบันทึก");
     try {
-      const id = cert.certificate_id;
-      const links = unwrap(await prepareMedia(id, 0, result.blobs.length));
-      const paths = await upload(links.spin, result.blobs, "เฟรม 360°", setProgress);
-      unwrap(await updateSpin(id, paths));
+      const { batch } = spinInfo(cert.spin_images);
+      await store({ certificateId: cert.certificate_id, batch }, result.blobs, setProgress);
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ ลองอีกครั้ง");
@@ -69,7 +57,7 @@ export default function CutOut({ cert, onSaved }: { cert: Certificate; onSaved: 
               <SpinViewer frames={result.urls} name={cert.model_name ?? ""} />
               <p className="text-silver">
                 หมุนดูให้ครบทุกด้าน ขอบรองเท้าต้องไม่แหว่งและไม่มีแท่นติดมา
-                เมื่อบันทึก ภาพนี้จะแทนเฟรมเดิมถาวร เก็บวิดีโอต้นฉบับไว้ก่อน
+                ภาพเดิมยังเก็บไว้ กลับไปใช้ได้ทุกเมื่อ
               </p>
             </>
           ) : (

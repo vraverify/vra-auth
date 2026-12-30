@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { Certificate } from "@/lib/certificates";
-import { deleteCertificate, listCertificates, setCancelled } from "./actions";
+import { spinInfo } from "@/lib/spin";
+import { deleteCertificate, listCertificates, restoreSpin, setCancelled } from "./actions";
 import CertificateForm from "./CertificateForm";
 import CutOut from "./cutout/CutOut";
 import History from "./History";
@@ -48,6 +49,17 @@ export default function AdminPage() {
     await load(search);
   }
 
+  async function restore(id: string) {
+    if (!confirm(`กลับไปใช้ภาพจากวิดีโอเดิมของ ${id}? ภาพที่ลบพื้นหลังแล้วจะถูกลบ`)) return;
+    try {
+      const result = await restoreSpin(id);
+      setMessage(result.ok ? `${id} กลับไปใช้ภาพเดิมแล้ว` : result.error);
+    } catch {
+      setMessage("เชื่อมต่อไม่ได้ ดูรายการก่อนลองอีกครั้ง");
+    }
+    await load(search);
+  }
+
   async function remove(id: string) {
     if (!confirm(`ลบ ${id} และรูปทั้งหมด? กู้คืนไม่ได้ และการ์ดที่ผูกไว้จะใช้ไม่ได้`)) return;
     try {
@@ -77,6 +89,9 @@ export default function AdminPage() {
           <div className="flex items-center justify-between gap-4">
             <h1 className="wide text-3xl whitespace-nowrap">ใบเซอร์</h1>
             <div className="flex flex-wrap justify-end gap-2">
+              <Link className="btn" href="/admin/auto">
+                ลบพื้นหลังออโต้
+              </Link>
               <button className="btn" onClick={() => setForm({ cert: null })}>
                 อัปโหลดรูปเอง
               </button>
@@ -107,6 +122,7 @@ export default function AdminPage() {
             <ul className="mt-4 border-t border-line">
               {certs.map((cert) => {
                 const id = cert.certificate_id;
+                const spin = spinInfo(cert.spin_images);
                 return (
                   <li key={id} className="border-b border-line py-5">
                     <div className="flex justify-between gap-4">
@@ -147,13 +163,18 @@ export default function AdminPage() {
                       >
                         ประวัติ
                       </button>
-                      {(cert.spin_images?.length ?? 0) >= 8 && (
+                      {(spin.state === "raw" || (spin.state === "keep" && spin.batch)) && (
                         <button
                           className="btn"
                           aria-expanded={cutFor === id}
                           onClick={() => setCutFor(cutFor === id ? "" : id)}
                         >
                           ลบพื้นหลัง 360°
+                        </button>
+                      )}
+                      {spin.state === "cut" && (
+                        <button className="btn" onClick={() => restore(id)}>
+                          ใช้ภาพ 360° เดิม
                         </button>
                       )}
                       {cert.cancelled_at ? (

@@ -6,7 +6,7 @@
 import * as ort from "onnxruntime-web/webgpu";
 
 export type Request = { frames: Blob[]; base: string };
-export type Reply = { progress: string } | { frames: Blob[] } | { error: string };
+export type Reply = { progress: string } | { frames: Blob[]; uneven: boolean } | { error: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -303,6 +303,18 @@ function removeTurntable(pictures: Uint8Array[], fronts: Float32Array[], w: numb
   });
 }
 
+// The outline changes little from one angle to the next. A jump means a piece was lost
+// or something else was kept.
+function isUneven(masks: Mask[]) {
+  const area = masks.map(sum);
+  const N = area.length;
+  if (N < 24) return false;
+  return area.some((a, i) => {
+    const beside = (area[(i + 1) % N] + area[(i - 1 + N) % N]) / 2;
+    return a < 0.75 * beside || a > 1.33 * beside;
+  });
+}
+
 function bounds(masks: ArrayLike<number>[], w: number, h: number, margin: number): Box {
   let [x0, y0, x1, y1] = [w, h, 0, 0];
   for (const mask of masks) {
@@ -392,7 +404,7 @@ async function cutOut({ frames, base }: Request) {
     out.push(await canvas.convertToBlob({ type: "image/webp", quality: 0.86 }));
     image.close();
   }
-  say({ frames: out });
+  say({ frames: out, uneven: isUneven(masks) });
 }
 
 self.onmessage = (e: MessageEvent<Request>) => {
